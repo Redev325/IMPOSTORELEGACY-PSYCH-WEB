@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# Keep only one probe running for this branch; newer fixes supersede older builds.
+concurrency:
+  group: creator-engine-html5-probe-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   html5:
     runs-on: ubuntu-latest
@@ -35,6 +40,18 @@ jobs:
         run: |
           mkdir -p "$HOME/haxelib"
           haxelib setup "$HOME/haxelib"
+
+      # Cache exact pinned dependency trees and hxcpp incremental objects.
+      # This prevents every probe retry from recompiling Lime's native CFFI library.
+      - name: Restore pinned Lime and hxcpp build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/haxelib
+            ~/.haxelib
+            ~/.hxcpp
+            upstream/.haxelib
+          key: ${{ runner.os }}-creator-lime-6421de16-hxcpp-bfe01edc
 
       - name: Install the creator project's pinned dependencies
         working-directory: upstream
@@ -117,10 +134,25 @@ jobs:
             libwayland-bin libwayland-dev wayland-protocols libxkbcommon-dev
           command -v wayland-scanner
           wayland-scanner --version
-          haxelib run lime rebuild cpp
+          # Fail immediately on the first failed C++ translation unit instead
+          # of letting other worker threads run until the 90-minute timeout.
+          # Eight workers follows hxcpp's documented 2x-core guidance.
+          HXCPP_COMPILE_THREADS=8 haxelib run lime rebuild cpp -D HXCPP_EXIT_ON_ERROR
           LIME_NDLL="$(find .haxelib/lime -type f -path '*/ndll/Linux64/lime.ndll' -print -quit)"
           test -n "$LIME_NDLL" && test -s "$LIME_NDLL"
           echo "Built pinned Funkin Crew Lime host runtime: $LIME_NDLL"
+
+      # Save even partial hxcpp output so retries can resume incrementally.
+      - name: Save pinned Lime and hxcpp build cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/haxelib
+            ~/.haxelib
+            ~/.hxcpp
+            upstream/.haxelib
+          key: ${{ runner.os }}-creator-lime-6421de16-hxcpp-bfe01edc
 
       - name: Compile the original creator engine for HTML5
         working-directory: upstream
