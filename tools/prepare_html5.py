@@ -12,6 +12,7 @@ import argparse
 import json
 import re
 import shutil
+import subprocess
 import tempfile
 import zipfile
 from collections import Counter
@@ -415,7 +416,6 @@ class DiscordClient
         asset_library_file.write_text(asset_library_source, encoding="utf-8")
 
     # Patch the FlxAnimate Haxelib source selected in this workflow.
-    import subprocess
     haxelib_output = subprocess.run(
         ["haxelib", "path", "flxanimate"], check=True, text=True, capture_output=True
     ).stdout
