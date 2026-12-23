@@ -298,8 +298,12 @@ class DiscordClient
 			for (id in preload.keys())
 			{
 				if (!preload.get(id)) continue;
-				assetsTotal++;
-				preloadQueue.push(id);
+				var assetType = types.get(id);
+				if (assetType == BINARY || assetType == FONT || assetType == IMAGE || assetType == MUSIC || assetType == SOUND || assetType == TEXT)
+				{
+					assetsTotal++;
+					preloadQueue.push(id);
+				}
 			}
 
 			var nextAsset:Int = 0;
