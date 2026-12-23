@@ -13,7 +13,7 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Download published game archive
         shell: bash
@@ -76,10 +76,56 @@ jobs:
                   print(f"  {size:>12,}  {name}")
           PY
 
-      - name: Publish inspection report
+      - name: Export editable mod files only
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import collections
+          import pathlib
+          import zipfile
+
+          allowed = {".lua", ".hx", ".h", ".cpp", ".hxml", ".json", ".xml", ".frag", ".vert", ".glsl", ".txt", ".md", ".ini", ".cfg"}
+          output = pathlib.Path("impostor-legacy-mod-text-files.zip")
+          report = pathlib.Path("mod-text-files-report.txt")
+          included = []
+          total = 0
+
+          with zipfile.ZipFile("package.zip") as zin, zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zout:
+              for item in zin.infolist():
+                  if item.is_dir():
+                      continue
+                  name = item.filename.replace(chr(92), "/")
+                  parts = pathlib.PurePosixPath(name).parts
+                  if not parts or name.startswith("/") or any(p in ("", ".", "..") for p in parts):
+                      continue
+                  if pathlib.PurePosixPath(name).suffix.lower() not in allowed:
+                      continue
+                  data = zin.read(item)
+                  zout.writestr(name, data)
+                  included.append((name, len(data)))
+                  total += len(data)
+
+          with report.open("w", encoding="utf-8") as f:
+              f.write(f"Included files: {len(included)}\\n")
+              f.write(f"Uncompressed bytes: {total:,}\\n")
+              for name, size in sorted(included):
+                  f.write(f"{size:>12,}  {name}\\n")
+
+          print(f"Included files: {len(included)}")
+          print(f"Uncompressed bytes: {total:,}")
+          print(f"Compressed bundle: {output.stat().st_size:,} bytes")
+          counts = collections.Counter(pathlib.PurePosixPath(n).suffix.lower() for n, _ in included)
+          for ext, count in counts.most_common():
+              print(f"  {ext}: {count}")
+          PY
+
+      - name: Publish inspection and editable-file reports
         uses: actions/upload-artifact@v4
         with:
           name: impostor-legacy-release-inspection
-          path: release-contents.txt
+          path: |
+            release-contents.txt
+            impostor-legacy-mod-text-files.zip
+            mod-text-files-report.txt
           if-no-files-found: error
           retention-days: 14
