@@ -1,0 +1,79 @@
+name: Export Impostor Legacy editable mod files
+
+on:
+  push:
+    branches: [inspect-release-assets]
+    paths:
+      - ".github/workflows/export-mod-sources.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export-text-files:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Download published game archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --retry-delay 2 \
+            "https://github.com/Redev325/IMPOSTORELEGACY-PSYCH-WEB/releases/download/v0.0.1/Vs.Impostor.Legacy.Revamped.zip" \
+            --output package.zip
+
+      - name: Export editable text files only
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import zipfile
+
+          allowed = {".lua", ".hx", ".h", ".cpp", ".hxml", ".json", ".xml", ".frag", ".vert", ".glsl", ".txt", ".md", ".ini", ".cfg"}
+          source = pathlib.Path("package.zip")
+          output = pathlib.Path("impostor-legacy-mod-text-files.zip")
+          report = pathlib.Path("mod-text-files-report.txt")
+          included = []
+          total = 0
+
+          with zipfile.ZipFile(source) as zin, zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zout:
+              for item in zin.infolist():
+                  if item.is_dir():
+                      continue
+                  name = item.filename.replace("\\\\", "/")
+                  parts = pathlib.PurePosixPath(name).parts
+                  if not parts or name.startswith("/") or any(p in ("", ".", "..") for p in parts):
+                      continue
+                  if pathlib.PurePosixPath(name).suffix.lower() not in allowed:
+                      continue
+                  data = zin.read(item)
+                  zout.writestr(name, data)
+                  included.append((name, len(data)))
+                  total += len(data)
+
+          with report.open("w", encoding="utf-8") as f:
+              f.write(f"Included files: {len(included)}\\n")
+              f.write(f"Uncompressed bytes: {total:,}\\n")
+              for name, size in sorted(included):
+                  f.write(f"{size:>12,}  {name}\\n")
+
+          print(f"Included files: {len(included)}")
+          print(f"Uncompressed bytes: {total:,}")
+          print(f"Compressed bundle: {output.stat().st_size:,} bytes")
+          print("Top-level code extensions:")
+          from collections import Counter
+          c = Counter(pathlib.PurePosixPath(n).suffix.lower() for n, _ in included)
+          for ext, count in c.most_common():
+              print(f"  {ext}: {count}")
+          PY
+
+      - name: Upload editable mod files
+        uses: actions/upload-artifact@v4
+        with:
+          name: impostor-legacy-mod-text-files
+          path: |
+            impostor-legacy-mod-text-files.zip
+            mod-text-files-report.txt
+          if-no-files-found: error
+          retention-days: 14
