@@ -107,6 +107,77 @@ jobs:
           cp -a "$WEB_DIR/." _site/
           cp "$RUNNER_TEMP/html5-build-report.json" _site/BUILD-REPORT.json
           touch _site/.nojekyll
+
+          # Install an early browser-side error panel before the engine scripts run.
+          python3 - <<'PY'
+          from pathlib import Path
+          page = Path("_site/index.html")
+          html = page.read_text(encoding="utf-8")
+          marker = 'id="il-boot-diagnostics"'
+          script = r"""<script id="il-boot-diagnostics">
+          (() => {
+            const recent = [];
+            const maxEntries = 12;
+            const compact = (value) => {
+              try {
+                if (value instanceof Error) return value.stack || (value.name + ": " + value.message);
+                if (typeof value === "string") return value;
+                return JSON.stringify(value);
+              } catch (_) { return String(value); }
+            };
+            const render = () => {
+              if (!document.body) {
+                document.addEventListener("DOMContentLoaded", render, { once: true });
+                return;
+              }
+              let panel = document.getElementById("il-boot-diagnostics-panel");
+              if (!panel) {
+                panel = document.createElement("pre");
+                panel.id = "il-boot-diagnostics-panel";
+                panel.style.cssText = "position:fixed;left:12px;right:12px;top:12px;z-index:2147483647;max-height:48vh;overflow:auto;margin:0;padding:14px;background:#160d0d;color:#fff;border:2px solid #e34b4b;border-radius:8px;box-shadow:0 4px 24px #000b;font:13px/1.45 monospace;white-space:pre-wrap;overflow-wrap:anywhere";
+                document.body.appendChild(panel);
+              }
+              panel.textContent =
+                "IMPOSTOR LEGACY — BROWSER STARTUP ERROR\n" +
+                "The page caught an error while starting. Copy or screenshot this message.\n\n" +
+                recent.join("\n\n");
+            };
+            const record = (kind, detail) => {
+              recent.push("[" + new Date().toISOString() + "] " + kind + "\n" + String(detail).slice(0, 2200));
+              while (recent.length > maxEntries) recent.shift();
+              window.__IL_BOOT_DIAGNOSTICS__ = recent.slice();
+              render();
+            };
+            window.addEventListener("error", (event) => {
+              if (event.target && event.target !== window) {
+                const target = event.target;
+                record("Resource failed", (target.tagName || "resource") + " " + (target.src || target.href || ""));
+              } else {
+                record("JavaScript exception", (event.message || "Unknown error") +
+                  (event.filename ? "\nAt: " + event.filename + ":" + event.lineno + ":" + event.colno : "") +
+                  (event.error ? "\n" + compact(event.error) : ""));
+              }
+            }, true);
+            window.addEventListener("unhandledrejection", (event) => {
+              record("Unhandled promise rejection", compact(event.reason));
+            });
+            const originalError = console.error.bind(console);
+            console.error = (...args) => {
+              record("console.error", args.map(compact).join(" "));
+              originalError(...args);
+            };
+          })();
+          </script>"""
+          if marker not in html:
+              if "</head>" in html:
+                  html = html.replace("</head>", script + "\n</head>", 1)
+              elif "</body>" in html:
+                  html = html.replace("</body>", script + "\n</body>", 1)
+              else:
+                  html += "\n" + script + "\n"
+              page.write_text(html, encoding="utf-8")
+          PY
+
           python3 - <<'PY'
           import json
           from pathlib import Path
