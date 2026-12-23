@@ -41,20 +41,37 @@ jobs:
         run: |
           set -euo pipefail
           haxelib install hxpkg
+
+          # HxPKG's haxelib-git install shallow-clones the default branch,
+          # then fails to check out this older pinned commit. Remove only
+          # hxcpp from the local install list and fetch the exact commit
+          # directly; all other creator-pinned dependencies stay unchanged.
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path(".hxpkg")
+          profiles = json.loads(path.read_text())
+          for profile in profiles:
+              profile["pkgs"] = [pkg for pkg in profile["pkgs"] if pkg["name"] != "hxcpp"]
+          path.write_text(json.dumps(profiles, indent=4) + "\\n")
+          PY
           haxelib run hxpkg install
 
-          # HxPKG currently reports a failed Git install for the creator's
-          # pinned hxcpp revision. Retry directly through Haxelib so its
-          # underlying Git error is visible, then verify the exact commit.
           HXCPP_COMMIT="bfe01edc20cdc54fe7f54f1f2124b8959646144c"
-          if ! haxelib libpath hxcpp >/dev/null 2>&1; then
-            haxelib git hxcpp https://github.com/FunkinCrew/hxcpp.git "$HXCPP_COMMIT"
-          fi
+          HXCPP_DIR="$RUNNER_TEMP/hxcpp-pinned"
+          git init "$HXCPP_DIR"
+          git -C "$HXCPP_DIR" remote add origin https://github.com/FunkinCrew/hxcpp.git
+          git -C "$HXCPP_DIR" fetch --no-tags --depth=1 origin "$HXCPP_COMMIT"
+          git -C "$HXCPP_DIR" checkout --detach FETCH_HEAD
+          HXCPP_ACTUAL="$(git -C "$HXCPP_DIR" rev-parse HEAD)"
+          test "$HXCPP_ACTUAL" = "$HXCPP_COMMIT"
+          test -s "$HXCPP_DIR/haxelib.json"
+          haxelib dev hxcpp "$HXCPP_DIR"
           HXCPP_PATH="$(haxelib libpath hxcpp)"
           test -s "$HXCPP_PATH/haxelib.json"
-          HXCPP_ACTUAL="$(git -C "$HXCPP_PATH" rev-parse HEAD)"
-          test "$HXCPP_ACTUAL" = "$HXCPP_COMMIT"
-          echo "Using pinned hxcpp: $HXCPP_ACTUAL"
+          test "$(git -C "$HXCPP_PATH" rev-parse HEAD)" = "$HXCPP_COMMIT"
+          echo "Using creator-pinned hxcpp: $HXCPP_COMMIT"
           (cd "$HXCPP_PATH/tools/run" && haxe compile.hxml)
           (cd "$HXCPP_PATH/tools/hxcpp" && haxe compile.hxml)
 
