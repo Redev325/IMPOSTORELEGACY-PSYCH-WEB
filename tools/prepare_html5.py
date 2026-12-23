@@ -1,0 +1,371 @@
+#!/usr/bin/env python3
+"""Embed the Impostor Legacy mod folder into Psych Engine's HTML5 asset libraries.
+
+Psych Engine's normal desktop mod filesystem and LuaJIT path are unavailable on
+the JavaScript target. This first pass embeds the complete data/assets tree so
+the HTML5 build can load them as compiled Lime assets. Lua/video parity is
+reported explicitly; it is not silently claimed.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import tempfile
+import zipfile
+from collections import Counter
+from pathlib import Path, PurePosixPath
+
+SHARED_DIRS = (
+    "characters", "data", "images", "custom_events", "custom_notetypes",
+    "impostor", "stages", "weeks", "shaders", "scripts", "sounds",
+)
+VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov", ".avi", ".mkv", ".m4v", ".ogv"}
+
+
+def safe_extract(archive: Path, destination: Path) -> None:
+    base = destination.resolve()
+    with zipfile.ZipFile(archive) as zf:
+        for item in zf.infolist():
+            raw_name = item.filename.replace("\\\\", "/")
+            if raw_name.startswith("/"):
+                raise RuntimeError(f"Unsafe absolute ZIP path: {raw_name}")
+            target = (destination / raw_name).resolve()
+            if base not in target.parents and target != base:
+                raise RuntimeError(f"Unsafe ZIP path traversal: {raw_name}")
+        zf.extractall(destination)
+
+
+def find_mod_root(root: Path) -> Path:
+    candidates = [root]
+    candidates.extend(p for p in root.iterdir() if p.is_dir())
+    for candidate in candidates:
+        if (candidate / "characters").is_dir() and (candidate / "weeks").is_dir():
+            return candidate
+    raise FileNotFoundError("Could not locate a mod folder containing characters/ and weeks/.")
+
+
+def overlay(source: Path, destination: Path) -> int:
+    if not source.is_dir():
+        return 0
+    count = 0
+    for item in source.rglob("*"):
+        if not item.is_file():
+            continue
+        relative = item.relative_to(source)
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(item, target)
+        count += 1
+    return count
+
+
+def patch_browser_engine(engine: Path) -> None:
+    project_file = engine / "Project.xml"
+    project = project_file.read_text(encoding="utf-8")
+
+    # This upstream Psych Engine revision imports desktop Discord/C++ APIs.
+    project, discord_count = re.subn(
+        r'<define name="DISCORD_ALLOWED"\s*/>',
+        '<define name="DISCORD_ALLOWED" if="desktop" />',
+        project,
+        count=1,
+    )
+    if discord_count != 1:
+        raise RuntimeError("Could not find the upstream DISCORD_ALLOWED define.")
+
+    # Embed OGG audio in Lime's HTML5 asset libraries. The game distribution
+    # ships OGG rather than browser-specific MP3 files.
+    project, shared_count = re.subn(
+        r'(<assets path="assets/shared"[^>]*?)\s+exclude="\*\.ogg"(\s+if="web"\s*/>)',
+        r'\1\2',
+        project,
+        count=1,
+    )
+    project, songs_count = re.subn(
+        r'(<assets path="assets/songs"[^>]*?)\s+exclude="\*\.ogg"(\s+if="web"\s*/>)',
+        r'\1\2',
+        project,
+        count=1,
+    )
+    if shared_count != 1 or songs_count != 1:
+        raise RuntimeError("Could not enable OGG files in the shared and songs HTML5 libraries.")
+    project_file.write_text(project, encoding="utf-8")
+
+    discord_file = engine / "source/backend/Discord.hx"
+    original = discord_file.read_text(encoding="utf-8")
+    marker = "// HTML5 Discord RPC stub"
+    if marker not in original:
+        stub = """#if html5
+package backend;
+
+// HTML5 Discord RPC stub. The upstream implementation needs native C++ APIs.
+class DiscordClient
+{
+    public static var isInitialized:Bool = false;
+    public static var clientID:String = "863222024192262205";
+    public static function check():Void {}
+    public static function prepare():Void {}
+    public static function shutdown():Void { isInitialized = false; }
+    public static function initialize():Void {}
+    public static function changePresence(?details:String = "In the Menus", ?state:Null<String>, ?smallImageKey:String, ?hasStartTimestamp:Bool, ?endTimestamp:Float):Void {}
+    public static function updatePresence():Void {}
+    public static function resetClientID():Void {}
+    public static function loadModRPC():Void {}
+    public static function addLuaCallbacks(lua:Dynamic):Void {}
+}
+#else
+"""
+        discord_file.write_text(stub + original.rstrip() + "\n#end\n", encoding="utf-8")
+
+    # Preserve the original OGG files when Psych's normal SOUND_EXT is MP3.
+    paths_file = engine / "source/backend/Paths.hx"
+    source = paths_file.read_text(encoding="utf-8")
+    marker = "// HTML5 OGG fallback"
+    if marker not in source:
+        old = """\t\tvar gottenPath:String = '$key.$SOUND_EXT';
+\t\tif(path != null) gottenPath = '$path/$gottenPath';
+\t\tgottenPath = getPath(gottenPath, SOUND, library);
+\t\tgottenPath = gottenPath.substring(gottenPath.indexOf(':') + 1, gottenPath.length);
+\t\t// trace(gottenPath);
+\t\tif(!currentTrackedSounds.exists(gottenPath))
+\t\t{
+\t\t\tvar retKey:String = (path != null) ? '$path/$key' : key;
+\t\t\tretKey = ((path == 'songs') ? 'songs:' : '') + getPath('$retKey.$SOUND_EXT', SOUND, library);
+\t\t\tif(OpenFlAssets.exists(retKey, SOUND))
+\t\t\t{
+\t\t\t\tcurrentTrackedSounds.set(gottenPath, OpenFlAssets.getSound(retKey));
+\t\t\t\t//trace('precached vanilla sound: $retKey');
+\t\t\t}
+\t\t}
+"""
+        new = """\t\tvar assetPath:String = (path != null) ? '$path/$key' : key;
+\t\tvar gottenPath:String = getPath('$assetPath.$SOUND_EXT', SOUND, library);
+\t\tgottenPath = gottenPath.substring(gottenPath.indexOf(':') + 1, gottenPath.length);
+\t\tvar retKey:String = ((path == 'songs') ? 'songs:' : '') + getPath('$assetPath.$SOUND_EXT', SOUND, library);
+\t\t#if html5
+\t\t// HTML5 OGG fallback: preserve MP3 preference, then use packaged OGG.
+\t\tif(!OpenFlAssets.exists(retKey, SOUND))
+\t\t{
+\t\t\tvar oggPath:String = getPath('$assetPath.ogg', SOUND, library);
+\t\t\tvar oggKey:String = ((path == 'songs') ? 'songs:' : '') + oggPath;
+\t\t\tif(OpenFlAssets.exists(oggKey, SOUND))
+\t\t\t{
+\t\t\t\tgottenPath = oggPath.substring(oggPath.indexOf(':') + 1, oggPath.length);
+\t\t\t\tretKey = oggKey;
+\t\t\t}
+\t\t}
+\t\t#end
+\t\tif(!currentTrackedSounds.exists(gottenPath))
+\t\t{
+\t\t\tif(OpenFlAssets.exists(retKey, SOUND))
+\t\t\t{
+\t\t\t\tcurrentTrackedSounds.set(gottenPath, OpenFlAssets.getSound(retKey));
+\t\t\t\t//trace('precached vanilla sound: $retKey');
+\t\t\t}
+\t\t}
+"""
+        if source.count(old) != 1:
+            raise RuntimeError("Could not locate Psych Engine's unique sound resolver block.")
+        paths_file.write_text(source.replace(old, new, 1), encoding="utf-8")
+
+    # Embedded FlxAnimate metadata must use OpenFL assets rather than sys.io.File.
+    paths_source = paths_file.read_text(encoding="utf-8")
+    if "OpenFlAssets.getText(Std.string(spriteJson))" not in paths_source:
+        sprite_old = "spriteJson = File.getContent(spriteJson);"
+        anim_old = "animationJson = File.getContent(animationJson);"
+        if paths_source.count(sprite_old) != 1 or paths_source.count(anim_old) != 1:
+            raise RuntimeError("Could not find both FlxAnimate metadata file reads in Paths.hx.")
+        paths_source = paths_source.replace(
+            sprite_old,
+            "#if sys\n\t\t\tspriteJson = File.getContent(spriteJson);\n\t\t#else\n\t\t\tspriteJson = OpenFlAssets.getText(Std.string(spriteJson));\n\t\t#end",
+            1,
+        )
+        paths_source = paths_source.replace(
+            anim_old,
+            "#if sys\n\t\t\tanimationJson = File.getContent(animationJson);\n\t\t#else\n\t\t\tanimationJson = OpenFlAssets.getText(Std.string(animationJson));\n\t\t#end",
+            1,
+        )
+        paths_file.write_text(paths_source, encoding="utf-8")
+
+    # Patch the FlxAnimate Haxelib source selected in this workflow.
+    import subprocess
+    haxelib_output = subprocess.run(
+        ["haxelib", "path", "flxanimate"], check=True, text=True, capture_output=True
+    ).stdout
+    library_root = None
+    for raw in haxelib_output.splitlines():
+        value = raw.strip()
+        if value.startswith("-cp "):
+            value = value[4:].strip()
+        if value and not value.startswith("-") and Path(value).is_dir():
+            library_root = Path(value)
+            break
+    if library_root is None:
+        raise RuntimeError("Could not resolve FlxAnimate Haxelib path.")
+    animate_file = library_root / "flxanimate/FlxAnimate.hx"
+    animate_source = animate_file.read_text(encoding="utf-8")
+    if "Assets.getText(Std.string(myJson))" not in animate_source:
+        old_json = "if(trimmed == '.json') myJson = sys.io.File.getContent(myJson); //is a path"
+        new_json = """if(trimmed == '.json') //is a path
+\t\t\t{
+\t\t\t\t#if sys
+\t\t\t\tmyJson = sys.io.File.getContent(myJson);
+\t\t\t\t#else
+\t\t\t\tmyJson = Assets.getText(Std.string(myJson));
+\t\t\t\t#end
+\t\t\t}"""
+        old_data = "myData = sys.io.File.getContent(pathOrStr);"
+        new_data = """#if sys
+\t\t\tmyData = sys.io.File.getContent(pathOrStr);
+\t\t\t#else
+\t\t\tmyData = Assets.getText(pathOrStr);
+\t\t\t#end"""
+        if animate_source.count(old_json) != 1 or animate_source.count(old_data) != 2:
+            raise RuntimeError("Unexpected FlxAnimate source layout; refusing to apply a broad patch.")
+        animate_source = animate_source.replace(old_json, new_json, 1).replace(old_data, new_data)
+        animate_file.write_text(animate_source, encoding="utf-8")
+
+    renderer_file = library_root / "flxanimate/display/FlxAnimateFilterRenderer.hx"
+    renderer = renderer_file.read_text(encoding="utf-8")
+    if "import lime._internal.graphics.ImageCanvasUtil;" not in renderer:
+        renderer = renderer.replace(
+            "import lime.graphics.cairo.Cairo;",
+            "import lime._internal.graphics.ImageCanvasUtil;\nimport lime.graphics.cairo.Cairo;",
+            1,
+        )
+    if "@:access(lime.graphics.ImageBuffer)" not in renderer:
+        renderer = renderer.replace(
+            "class FlxAnimateFilterRenderer",
+            "@:access(lime.graphics.ImageBuffer)\nclass FlxAnimateFilterRenderer",
+            1,
+        )
+    renderer_file.write_text(renderer, encoding="utf-8")
+
+    # A few editor/log APIs are sys-only or have changed in the pinned Flixel.
+    editor = engine / "source/states/editors/CharacterEditorState.hx"
+    text = editor.read_text(encoding="utf-8")
+    scan = "\t\tvar foldersToCheck:Array<String> = Mods.directoriesWithFile(Paths.getSharedPath(), 'characters/');"
+    if scan in text:
+        text = text.replace(scan, "#if sys\n" + scan, 1)
+        end = "\t\t\t\t}\n\n\t\tif(characterList.length < 1)"
+        if text.count(end) != 1:
+            raise RuntimeError("Could not close CharacterEditorState's sys-only file scan.")
+        text = text.replace(end, "\t\t\t\t}\n\t\t#end\n\n\t\tif(characterList.length < 1)", 1)
+        editor.write_text(text, encoding="utf-8")
+    elif "#if sys\n" + scan not in text:
+        raise RuntimeError("CharacterEditorState source layout differs from the expected Psych 0.7.3 revision.")
+
+    cool = engine / "source/backend/CoolUtil.hx"
+    cool_text = cool.read_text(encoding="utf-8")
+    if "FlxG.error(" in cool_text:
+        cool.write_text(cool_text.replace("FlxG.error(", "FlxG.log.error("), encoding="utf-8")
+
+    for name in ("GraphicsSettingsSubState.hx", "VisualsUISubState.hx", "GameplaySettingsSubState.hx"):
+        path = engine / "source/options" / name
+        text = path.read_text(encoding="utf-8")
+        text = text.replace("var option:Option =", "var option:options.Option =")
+        text = text.replace("new Option(", "new options.Option(")
+        path.write_text(text, encoding="utf-8")
+
+
+def prepare(engine: Path, mod: Path) -> dict:
+    assets = engine / "assets"
+    shared = assets / "shared"
+    shared.mkdir(parents=True, exist_ok=True)
+
+    counts = {}
+    for directory in SHARED_DIRS:
+        counts[directory] = overlay(mod / directory, shared / directory)
+
+    counts["songs"] = overlay(mod / "songs", assets / "songs")
+    counts["week_assets"] = overlay(mod / "week_assets", assets / "week_assets")
+    counts["fonts"] = overlay(mod / "fonts", assets / "fonts")
+
+    # Normalize week metadata to avoid null prerequisite fields crashing the
+    # browser story/freeplay menus. Retain all original week names and content.
+    weeks = shared / "weeks"
+    if weeks.is_dir():
+        for path in weeks.glob("*.json"):
+            try:
+                item = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if isinstance(item, dict):
+                if not isinstance(item.get("weekBefore"), str):
+                    item["weekBefore"] = ""
+                if not isinstance(item.get("weekCharacters"), list) or len(item["weekCharacters"]) < 3:
+                    item["weekCharacters"] = ["dad", "bf", "gf"]
+                if not isinstance(item.get("difficulties"), str):
+                    item["difficulties"] = ""
+                path.write_text(json.dumps(item, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+        week_list = weeks / "weekList.txt"
+        if not week_list.exists():
+            names = [p.stem for p in sorted(weeks.glob("*.json"))]
+            week_list.write_text("\n".join(names) + ("\n" if names else ""), encoding="utf-8")
+
+    videos = []
+    for p in (mod / "videos").rglob("*") if (mod / "videos").is_dir() else []:
+        if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS:
+            videos.append(p.relative_to(mod).as_posix())
+
+    # Keep a clean report of unsupported desktop-only execution features.
+    lua_files = list(mod.rglob("*.lua"))
+    hx_files = list(mod.rglob("*.hx"))
+    shader_files = list(mod.rglob("*.frag"))
+    audio_files = [p for p in mod.rglob("*") if p.is_file() and p.suffix.lower() in {".ogg", ".mp3"}]
+
+    patch_browser_engine(engine)
+
+    shared_file_count = sum(1 for p in shared.rglob("*") if p.is_file())
+    shared_bytes = sum(p.stat().st_size for p in shared.rglob("*") if p.is_file())
+    songs_dir = assets / "songs"
+    songs_file_count = sum(1 for p in songs_dir.rglob("*") if p.is_file()) if songs_dir.exists() else 0
+    songs_bytes = sum(p.stat().st_size for p in songs_dir.rglob("*") if p.is_file()) if songs_dir.exists() else 0
+    report = {
+        "modFolder": mod.name,
+        "engine": "ShadowMario/FNF-PsychEngine",
+        "engineVersion": "0.7.3",
+        "sourceFilesCopied": counts,
+        "embeddedSharedFiles": shared_file_count,
+        "embeddedSharedBytes": shared_bytes,
+        "embeddedSongFiles": songs_file_count,
+        "embeddedSongBytes": songs_bytes,
+        "luaScriptFiles": len(lua_files),
+        "haxeScriptFilesInMod": [p.relative_to(mod).as_posix() for p in hx_files],
+        "shaderFiles": len(shader_files),
+        "audioFiles": len(audio_files),
+        "videoFilesNotEnabledForHtml5": videos,
+        "html5Limitations": [
+            "Psych Engine's desktop LuaJIT/mod-folder loader is disabled for HTML5; the original Lua scripts are packaged as assets but do not execute.",
+            "The upstream 0.7.3 video backend is not enabled for HTML5; source video cutscenes are reported but not played.",
+            "Mod-specific Haxe snippets are not compiled as engine source automatically.",
+        ],
+    }
+    return report
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--engine", required=True, type=Path)
+    parser.add_argument("--package", required=True, type=Path)
+    parser.add_argument("--report", required=True, type=Path)
+    args = parser.parse_args()
+    engine = args.engine.resolve()
+    package = args.package.resolve()
+    if not (engine / "Project.xml").is_file():
+        raise FileNotFoundError(f"Psych Engine source missing at {engine}")
+    with tempfile.TemporaryDirectory(prefix="impostor-legacy-") as temp:
+        extracted = Path(temp)
+        safe_extract(package, extracted)
+        mod = find_mod_root(extracted)
+        report = prepare(engine, mod)
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
