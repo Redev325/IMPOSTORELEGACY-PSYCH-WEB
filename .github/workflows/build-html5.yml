@@ -1,0 +1,130 @@
+name: Build Impostor Legacy HTML5
+
+on:
+  push:
+    branches: [web-build]
+    paths:
+      - ".github/workflows/build-html5.yml"
+      - "tools/prepare_html5.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out web build configuration
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check out pinned Psych Engine 0.7.3 source
+        run: |
+          set -euo pipefail
+          git clone https://github.com/ShadowMario/FNF-PsychEngine.git PsychEngine
+          git -C PsychEngine checkout 2dfa27773a3668e0c1b043a3fb4348942c8a6fb3
+          test -s PsychEngine/Project.xml
+          test -s PsychEngine/source/Main.hx
+
+      - name: Set up Haxe
+        uses: krdlab/setup-haxe@v2
+        with:
+          haxe-version: 4.3.2
+
+      - name: Set up Haxelib
+        run: |
+          mkdir -p "$HOME/haxelib"
+          haxelib setup "$HOME/haxelib"
+
+      - name: Install pinned HTML5 build libraries
+        run: |
+          set -euo pipefail
+          haxelib install lime 8.1.2 --always
+          haxelib install openfl 9.3.3 --always
+          haxelib install flixel 5.6.1 --always
+          haxelib install flixel-addons 3.2.2 --always
+          haxelib install flixel-ui 2.5.0 --always
+          haxelib install flixel-tools 1.5.1 --always
+          haxelib install tjson 1.4.0 --always
+          haxelib git flxanimate https://github.com/ShadowMario/flxanimate dev
+
+      - name: Verify required HTML5 library APIs
+        run: |
+          set -euo pipefail
+          FLIXEL_PATH="$(haxelib path flixel | head -n 1)"
+          ADDONS_PATH="$(haxelib path flixel-addons | head -n 1)"
+          grep -q "animationTimeScale" "$FLIXEL_PATH/flixel/FlxG.hx"
+          grep -q "public var timeScale" "$FLIXEL_PATH/flixel/animation/FlxAnimationController.hx"
+          grep -q "public var filters" "$FLIXEL_PATH/flixel/FlxCamera.hx"
+          test -f "$ADDONS_PATH/flixel/addons/display/FlxRuntimeShader.hx"
+
+      - name: Download Impostor Legacy release package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/source"
+          gh release download v0.0.1 \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "Vs.Impostor.Legacy.Revamped.zip" \
+            --dir "$RUNNER_TEMP/source"
+          test -s "$RUNNER_TEMP/source/Vs.Impostor.Legacy.Revamped.zip"
+          du -h "$RUNNER_TEMP/source/Vs.Impostor.Legacy.Revamped.zip"
+
+      - name: Embed mod assets and apply HTML5 compatibility patches
+        run: |
+          set -euo pipefail
+          python3 -m py_compile tools/prepare_html5.py
+          python3 tools/prepare_html5.py \
+            --engine PsychEngine \
+            --package "$RUNNER_TEMP/source/Vs.Impostor.Legacy.Revamped.zip" \
+            --report "$RUNNER_TEMP/html5-build-report.json"
+
+      - name: Compile Psych Engine for HTML5
+        working-directory: PsychEngine
+        run: haxelib run lime build html5 -release
+
+      - name: Assemble and validate browser build
+        run: |
+          set -euo pipefail
+          WEB_DIR="$(find PsychEngine/export/release -type f -name index.html -printf '%h\n' -quit)"
+          if [ -z "$WEB_DIR" ]; then
+            echo "Psych Engine did not produce index.html." >&2
+            find PsychEngine/export/release -maxdepth 5 -type f | head -100
+            exit 1
+          fi
+
+          mkdir -p _site
+          cp -a "$WEB_DIR/." _site/
+          cp "$RUNNER_TEMP/html5-build-report.json" _site/BUILD-REPORT.json
+          touch _site/.nojekyll
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("_site/BUILD-REPORT.json").read_text())
+          print("Build inventory:")
+          for key in ("embeddedSharedFiles", "embeddedSharedBytes", "embeddedSongFiles", "embeddedSongBytes", "luaScriptFiles", "shaderFiles", "audioFiles"):
+              print(f"  {key}: {report.get(key)}")
+          print(f"  videoFilesNotEnabledForHtml5: {len(report.get('videoFilesNotEnabledForHtml5', []))}")
+          print("Known HTML5 limitations:")
+          for item in report.get("html5Limitations", []):
+              print(f"  - {item}")
+          PY
+
+          SITE_BYTES="$(du -sb _site | cut -f1)"
+          echo "HTML5 build size: $SITE_BYTES bytes"
+          if [ "$SITE_BYTES" -gt 1073741824 ]; then
+            echo "HTML5 site exceeds GitHub Pages' 1 GB limit." >&2
+            exit 1
+          fi
+
+      - name: Upload HTML5 build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: impostor-legacy-html5
+          path: _site/
+          if-no-files-found: error
+          retention-days: 14
