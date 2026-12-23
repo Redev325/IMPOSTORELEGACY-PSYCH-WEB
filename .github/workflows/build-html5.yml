@@ -266,7 +266,7 @@ jobs:
           import pathlib, sys
           path = pathlib.Path(sys.argv[1])
           data = path.read_bytes()
-          if len(data) < 24 or data[:8] != b"\\x89PNG\\r\\n\\x1a\\n":
+          if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n":
               raise SystemExit(f"Invalid/truncated PNG at {path}: {len(data)} bytes")
           width = int.from_bytes(data[16:20], "big")
           height = int.from_bytes(data[20:24], "big")
