@@ -443,7 +443,7 @@ class DiscordClient
 \t\t\tmenuItems.add(menuItem);
 
 \t\t\tvar icon:FlxSprite = new FlxSprite(menuItem.x + 18, menuItem.y + 23);
-\t\t\ticon.loadGraphic(Paths.image('icons/menu/icon_' + menuIconNames[i]));
+\t\t\ticon.loadGraphic(Paths.image('icons/menu/icon-' + menuIconNames[i]));
 \t\t\ticon.setGraphicSize(Std.int(icon.width * 0.25));
 \t\t\ticon.updateHitbox();
 \t\t\ticon.scrollFactor.set();
