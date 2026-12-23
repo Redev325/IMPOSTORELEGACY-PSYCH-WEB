@@ -1,0 +1,63 @@
+name: Probe creator engine HTML5 build
+
+on:
+  push:
+    branches: [source-engine-html5-probe]
+    paths:
+      - ".github/workflows/source-engine-html5-probe.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  html5:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out original creator engine (sparse, no desktop DLC)
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/MotorFrogLLC/impostorLegacyPublic.git upstream
+          cd upstream
+          git sparse-checkout set Project.xml .hxpkg source assets/legacy assets/embeds LEGACY.md content/mods-go-here.txt projFiles
+          test -s Project.xml
+          test -s source/Main.hx
+          du -sh .
+
+      - name: Set up Haxe
+        uses: krdlab/setup-haxe@v2
+        with:
+          haxe-version: 4.3.7
+
+      - name: Set up Haxelib
+        run: |
+          mkdir -p "$HOME/haxelib"
+          haxelib setup "$HOME/haxelib"
+
+      - name: Install the creator project's pinned dependencies
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          haxelib install hxpkg
+          haxelib run hxpkg install
+
+      - name: Compile the original creator engine for HTML5
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          haxelib run lime build Project.xml html5 -release
+          WEB_DIR="$(find export/release -type f -name index.html -printf '%h\n' -quit)"
+          test -n "$WEB_DIR"
+          echo "WEB_DIR=$WEB_DIR" >> "$GITHUB_ENV"
+          echo "HTML5 output size:"
+          du -sh "$WEB_DIR"
+          du -sb "$WEB_DIR"
+          test -s "$WEB_DIR/index.html"
+
+      - name: Upload HTML5 proof build (not deployed)
+        uses: actions/upload-artifact@v4
+        with:
+          name: creator-engine-html5-proof
+          path: upstream/${{ env.WEB_DIR }}/
+          retention-days: 1
