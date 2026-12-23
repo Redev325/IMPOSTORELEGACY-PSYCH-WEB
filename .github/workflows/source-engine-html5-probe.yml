@@ -21,7 +21,7 @@ jobs:
           set -euo pipefail
           git clone --depth 1 --filter=blob:none --sparse https://github.com/MotorFrogLLC/impostorLegacyPublic.git upstream
           cd upstream
-          git sparse-checkout set Project.xml .hxpkg source assets/legacy assets/embeds LEGACY.md content/mods-go-here.txt projFiles
+          git sparse-checkout set --no-cone '/Project.xml' '/.hxpkg' '/source/**' '/assets/legacy/**' '/assets/embeds/**' '/LEGACY.md' '/content/mods-go-here.txt' '/projFiles/**'
           test -s Project.xml
           test -s source/Main.hx
           du -sh .
