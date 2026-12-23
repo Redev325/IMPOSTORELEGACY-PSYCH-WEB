@@ -420,6 +420,25 @@ class DiscordClient
             raise RuntimeError("Could not patch Lime's unique AssetLibrary preload loop.")
         asset_library_file.write_text(asset_library_source, encoding="utf-8")
 
+    # Lime bundles Howler.js 2.2.4. Its _emit() drains matching queued
+    # events synchronously through recursive _loadQueue() calls. A large batch
+    # of queued volume changes can overflow the JS stack during startup.
+    # Keep the same queue order/actions, but yield between matching events.
+    howler_file = lime_root.parent / "dependencies/howler.min.js"
+    if not howler_file.is_file():
+        howler_file = lime_root.parent.parent / "dependencies/howler.min.js"
+    if not howler_file.is_file():
+        raise RuntimeError("Could not locate Lime's bundled dependencies/howler.min.js.")
+    howler_source = howler_file.read_text(encoding="utf-8")
+    old_queue = "_loadQueue:function(e){var n=this;if(n._queue.length>0){var o=n._queue[0];o.event===e&&(n._queue.shift(),n._loadQueue()),e||o.action()}return n}"
+    new_queue = "_loadQueue:function(e){var n=this;if(n._queue.length>0){var o=n._queue[0];o.event===e&&(n._queue.shift(),setTimeout(function(){n._loadQueue()},0)),e||o.action()}return n}"
+    if new_queue not in howler_source:
+        if old_queue not in howler_source:
+            raise RuntimeError("Could not find Lime Howler's expected _loadQueue implementation.")
+        howler_source = howler_source.replace(old_queue, new_queue, 1)
+        howler_file.write_text(howler_source, encoding="utf-8")
+    print("Patched Lime Howler queue to avoid recursive volume-event stack overflow.")
+
     # Patch the FlxAnimate Haxelib source selected in this workflow.
     haxelib_output = subprocess.run(
         ["haxelib", "path", "flxanimate"], check=True, text=True, capture_output=True
