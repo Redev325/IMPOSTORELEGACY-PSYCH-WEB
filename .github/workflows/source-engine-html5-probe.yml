@@ -1,8 +1,9 @@
+# Isolated proof only: this workflow never deploys to the live Pages site.
 name: Probe creator engine HTML5 build
 
 on:
   push:
-    branches: [source-engine-html5-probe]
+    branches: [source-engine-html5-probe, main]
     paths:
       - ".github/workflows/source-engine-html5-probe.yml"
   workflow_dispatch:
@@ -20,7 +21,7 @@ jobs:
           set -euo pipefail
           git clone --depth 1 --filter=blob:none --sparse https://github.com/MotorFrogLLC/impostorLegacyPublic.git upstream
           cd upstream
-          git sparse-checkout set Project.xml .hxpkg source assets/legacy assets/embeds LEGACY.md content/mods-go-here.txt projFiles
+          git sparse-checkout set --no-cone '/Project.xml' '/.hxpkg' '/source/**' '/assets/legacy/**' '/assets/embeds/**' '/LEGACY.md' '/content/mods-go-here.txt' '/projFiles/**'
           test -s Project.xml
           test -s source/Main.hx
           du -sh .
@@ -40,7 +41,57 @@ jobs:
         run: |
           set -euo pipefail
           haxelib install hxpkg
+
+          # HxPKG's haxelib-git install shallow-clones the default branch,
+          # then fails to check out this older pinned commit. Remove only
+          # hxcpp from the local install list and fetch the exact commit
+          # directly; all other creator-pinned dependencies stay unchanged.
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path(".hxpkg")
+          profiles = json.loads(path.read_text())
+          for profile in profiles:
+              profile["pkgs"] = [pkg for pkg in profile["pkgs"] if pkg["name"] != "hxcpp"]
+          path.write_text(json.dumps(profiles, indent=4) + "\n")
+          PY
           haxelib run hxpkg install
+
+          HXCPP_COMMIT="bfe01edc20cdc54fe7f54f1f2124b8959646144c"
+          HXCPP_DIR="$RUNNER_TEMP/hxcpp-pinned"
+          git init "$HXCPP_DIR"
+          git -C "$HXCPP_DIR" remote add origin https://github.com/FunkinCrew/hxcpp.git
+          git -C "$HXCPP_DIR" fetch --no-tags --depth=1 origin "$HXCPP_COMMIT"
+          git -C "$HXCPP_DIR" checkout --detach FETCH_HEAD
+          HXCPP_ACTUAL="$(git -C "$HXCPP_DIR" rev-parse HEAD)"
+          test "$HXCPP_ACTUAL" = "$HXCPP_COMMIT"
+          test -s "$HXCPP_DIR/haxelib.json"
+          haxelib dev hxcpp "$HXCPP_DIR"
+          HXCPP_PATH="$(haxelib libpath hxcpp)"
+          test -s "$HXCPP_PATH/haxelib.json"
+          test "$(git -C "$HXCPP_PATH" rev-parse HEAD)" = "$HXCPP_COMMIT"
+          echo "Using creator-pinned hxcpp: $HXCPP_COMMIT"
+          (cd "$HXCPP_PATH/tools/run" && haxe compile.hxml)
+          (cd "$HXCPP_PATH/tools/hxcpp" && haxe compile.hxml)
+
+          # The project pins Funkin Crew's custom Lime fork. Its CFFI API is
+          # not binary-compatible with vanilla Lime's prebuilt lime.ndll.
+          # Build the native host library from the exact pinned fork instead
+          # of copying a vanilla Haxelib binary into the Git checkout.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake \
+            libgl1-mesa-dev libx11-dev libxext-dev libxrender-dev \
+            libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            libudev-dev libasound2-dev \
+            libwayland-bin libwayland-dev wayland-protocols libxkbcommon-dev
+          command -v wayland-scanner
+          wayland-scanner --version
+          haxelib run lime rebuild cpp
+          LIME_NDLL="$(find .haxelib/lime -type f -path '*/ndll/Linux64/lime.ndll' -print -quit)"
+          test -n "$LIME_NDLL" && test -s "$LIME_NDLL"
+          echo "Built pinned Funkin Crew Lime host runtime: $LIME_NDLL"
 
       - name: Compile the original creator engine for HTML5
         working-directory: upstream
