@@ -280,12 +280,17 @@ class DiscordClient
         value = raw.strip()
         if value.startswith("-cp "):
             value = value[4:].strip()
-        if value and not value.startswith("-") and Path(value).is_dir():
-            lime_root = Path(value)
-            break
+        candidate = Path(value) if value and not value.startswith("-") else None
+        if candidate is not None:
+            if (candidate / "lime/utils/AssetLibrary.hx").is_file():
+                lime_root = candidate
+                break
+            if (candidate / "src/lime/utils/AssetLibrary.hx").is_file():
+                lime_root = candidate / "src"
+                break
     if lime_root is None:
-        raise RuntimeError("Could not resolve Lime Haxelib path.")
-    asset_library_file = lime_root / "src/lime/utils/AssetLibrary.hx"
+        raise RuntimeError("Could not resolve Lime Haxelib AssetLibrary.hx path.")
+    asset_library_file = lime_root / "lime/utils/AssetLibrary.hx"
     asset_library_source = asset_library_file.read_text(encoding="utf-8")
     preload_marker = "// HTML5 bounded/retrying preloader"
     if preload_marker not in asset_library_source:
