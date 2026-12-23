@@ -1,4 +1,4 @@
-name: Build Impostor Legacy HTML5
+name: Build and deploy Impostor Legacy HTML5
 
 on:
   push:
@@ -10,6 +10,12 @@ on:
 
 permissions:
   contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: impostor-legacy-pages
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -121,10 +127,24 @@ jobs:
             exit 1
           fi
 
-      - name: Upload HTML5 build artifact
-        uses: actions/upload-artifact@v4
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
         with:
-          name: impostor-legacy-html5
+          enablement: true
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
           path: _site/
-          if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy browser build to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
