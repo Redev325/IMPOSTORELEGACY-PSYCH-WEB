@@ -242,6 +242,42 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v4
 
+      - name: Smoke test the published startup image assets
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/startup-assets"
+          check_png() {
+            local relative="$1"
+            local filename="$2"
+            local url="${PAGE_URL%/}/${relative}?il-asset-smoke=${GITHUB_SHA}"
+            local target="$RUNNER_TEMP/startup-assets/$filename"
+            echo "Testing $url"
+            local status
+            status="$(curl --silent --show-error --location --retry 3 --retry-delay 2 --retry-all-errors --max-time 45 -H 'Cache-Control: no-cache' -o "$target" -w '%{http_code}' "$url")"
+            echo "HTTP status: $status"
+            if [ "$status" != "200" ]; then
+              echo "Published asset returned HTTP $status: $relative" >&2
+              head -c 1000 "$target" || true
+              exit 1
+            fi
+            python3 - "$target" <<'PY'
+          import pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          data = path.read_bytes()
+          if len(data) < 24 or data[:8] != b"\\x89PNG\\r\\n\\x1a\\n":
+              raise SystemExit(f"Invalid/truncated PNG at {path}: {len(data)} bytes")
+          width = int.from_bytes(data[16:20], "big")
+          height = int.from_bytes(data[20:24], "big")
+          if width <= 0 or height <= 0:
+              raise SystemExit(f"Invalid PNG dimensions at {path}: {width}x{height}")
+          print(f"Verified PNG {path}: {width}x{height}, {len(data)} bytes")
+          PY
+          }
+          check_png "assets/shared/images/menu/freeplay/portraits/ellie.png" "ellie.png"
+          check_png "flixel/flixel-ui/img/tooltip_arrow.png" "tooltip_arrow.png"
+
       - name: Smoke test the published Tomongus character asset
         env:
           PAGE_URL: ${{ steps.deployment.outputs.page_url }}
