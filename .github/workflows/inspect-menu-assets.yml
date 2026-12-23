@@ -1,0 +1,82 @@
+name: Inspect Impostor Legacy menu and audio assets
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/inspect-menu-assets.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download original mod release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/source"
+          gh release download v0.0.1 \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "Vs.Impostor.Legacy.Revamped.zip" \
+            --dir "$RUNNER_TEMP/source"
+      - name: Audit exact menu, music, and sound asset names
+        env:
+          ZIP: ${{ runner.temp }}/source/Vs.Impostor.Legacy.Revamped.zip
+        run: |
+          python3 - <<'PY'
+          import re, zipfile
+          from pathlib import PurePosixPath
+          z = zipfile.ZipFile(__import__("os").environ["ZIP"])
+          files = [n.replace("\\\\", "/") for n in z.namelist() if not n.endswith("/")]
+          roots = {""}
+          for name in files:
+              parts = PurePosixPath(name).parts
+              for i in range(1, len(parts)):
+                  roots.add("/".join(parts[:i]))
+          root = next((r for r in sorted(roots, key=len)
+                       if any(n.startswith((r + "/" if r else "") + "characters/") for n in files)
+                       and any(n.startswith((r + "/" if r else "") + "weeks/") for n in files)), None)
+          if root is None:
+              raise SystemExit("Could not locate mod root")
+          prefix = root + "/" if root else ""
+          immediate = sorted({n[len(prefix):].split("/", 1)[0] for n in files if n.startswith(prefix)})
+          print("MOD ROOT:", root or "<archive root>")
+          print("\nTOP-LEVEL MOD FOLDERS:")
+          print("\n".join(immediate))
+          keywords = re.compile(r"(menu|title|logo|enter|start|press|confirm|cancel|scroll|freaky|intro|mainmenu|background|bg)", re.I)
+          print("\nMENU/TITLE IMAGE FILES:")
+          image_files = [n[len(prefix):] for n in files if n.startswith(prefix+"images/") and PurePosixPath(n).suffix.lower() in {".png",".xml",".txt",".json"} and keywords.search(n)]
+          for n in sorted(image_files)[:500]: print(n)
+          if len(image_files) > 500: print("... truncated", len(image_files)-500)
+          print("\nMUSIC FILES:")
+          audio_ext = {".ogg",".mp3",".wav",".flac"}
+          music_files = [n[len(prefix):] for n in files if n.startswith(prefix+"music/") and PurePosixPath(n).suffix.lower() in audio_ext]
+          for n in sorted(music_files): print(n)
+          print("\nMENU-LIKE SOUND EFFECT FILES:")
+          sound_files = [n[len(prefix):] for n in files if n.startswith(prefix+"sounds/") and PurePosixPath(n).suffix.lower() in audio_ext and keywords.search(n)]
+          for n in sorted(sound_files): print(n)
+          print("\nALL MOD SOUND EFFECTS:")
+          for n in sorted(n[len(prefix):] for n in files if n.startswith(prefix+"sounds/") and PurePosixPath(n).suffix.lower() in audio_ext): print(n)
+          print("\nLUA MENU REFERENCES:")
+          hits = 0
+          for name in files:
+              if not name.startswith(prefix) or not name.lower().endswith(".lua"): continue
+              raw = z.read(name).decode("utf-8", "replace")
+              matched = [f"{i}: {line.strip()}" for i,line in enumerate(raw.splitlines(),1) if keywords.search(line)]
+              if matched:
+                  print("\n[" + name[len(prefix):] + "]")
+                  for line in matched[:20]: print(line[:400])
+                  hits += 1
+                  if hits >= 50:
+                      print("... stopped after 50 matching Lua files")
+                      break
+          print("\nTOTAL MATCHING IMAGE FILES:", len(image_files))
+          print("TOTAL MOD MUSIC FILES:", len(music_files))
+          print("TOTAL MENU-LIKE SOUND EFFECTS:", len(sound_files))
+          PY
