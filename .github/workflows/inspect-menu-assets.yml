@@ -80,6 +80,8 @@ jobs:
           print("TOTAL MOD MUSIC FILES:", len(music_files))
           print("TOTAL MENU-LIKE SOUND EFFECTS:", len(sound_files))
           PY
+      - name: Install Pillow for preview generation
+        run: python3 -m pip install --disable-pip-version-check Pillow
       - name: Export original menu asset previews
         env:
           ZIP: ${{ runner.temp }}/source/Vs.Impostor.Legacy.Revamped.zip
