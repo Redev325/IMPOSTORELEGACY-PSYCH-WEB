@@ -43,15 +43,20 @@ jobs:
           haxelib install hxpkg
           haxelib run hxpkg install
 
-          # The creator's pinned Lime fork is installed from Git and does not
-          # contain Haxelib's prebuilt host-side CFFI library. Supply the
-          # matching official Lime 8.1.2 runtime binary for the build tools.
-          haxelib install lime 8.1.2 --always
+          # The project pins Funkin Crew's custom Lime fork. Its CFFI API is
+          # not binary-compatible with vanilla Lime's prebuilt lime.ndll.
+          # Build the native host library from the exact pinned fork instead
+          # of copying a vanilla Haxelib binary into the Git checkout.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake \
+            libgl1-mesa-dev libx11-dev libxext-dev libxrender-dev \
+            libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            libudev-dev libasound2-dev
+          haxelib run lime rebuild cpp
           LIME_NDLL="$(find .haxelib/lime -type f -path '*/ndll/Linux64/lime.ndll' -print -quit)"
           test -n "$LIME_NDLL" && test -s "$LIME_NDLL"
-          mkdir -p .haxelib/lime/git/ndll/Linux64
-          cp "$LIME_NDLL" .haxelib/lime/git/ndll/Linux64/lime.ndll
-          echo "Installed host Lime runtime: $LIME_NDLL"
+          echo "Built pinned Funkin Crew Lime host runtime: $LIME_NDLL"
 
       - name: Compile the original creator engine for HTML5
         working-directory: upstream
