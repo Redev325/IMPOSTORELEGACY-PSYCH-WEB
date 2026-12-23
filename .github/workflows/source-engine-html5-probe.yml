@@ -1,3 +1,4 @@
+# Isolated proof only: this workflow never deploys to the live Pages site.
 name: Probe creator engine HTML5 build
 
 on:
