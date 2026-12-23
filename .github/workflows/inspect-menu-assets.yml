@@ -80,3 +80,74 @@ jobs:
           print("TOTAL MOD MUSIC FILES:", len(music_files))
           print("TOTAL MENU-LIKE SOUND EFFECTS:", len(sound_files))
           PY
+      - name: Export original menu asset previews
+        env:
+          ZIP: ${{ runner.temp }}/source/Vs.Impostor.Legacy.Revamped.zip
+        run: |
+          set -euo pipefail
+          mkdir -p _menu_assets
+          python3 - <<'PY'
+          import os, zipfile, shutil
+          from pathlib import PurePosixPath
+          from PIL import Image, ImageDraw
+          z = zipfile.ZipFile(os.environ["ZIP"])
+          files = [n.replace("\\\\", "/") for n in z.namelist() if not n.endswith("/")]
+          roots = {""}
+          for name in files:
+              parts = PurePosixPath(name).parts
+              for i in range(1, len(parts)): roots.add("/".join(parts[:i]))
+          root = next((r for r in sorted(roots, key=len)
+                       if any(n.startswith((r + "/" if r else "") + "characters/") for n in files)
+                       and any(n.startswith((r + "/" if r else "") + "weeks/") for n in files)), None)
+          if root is None: raise SystemExit("Could not locate mod root")
+          prefix = root + "/" if root else ""
+          selected = []
+          exact = {
+            "images/menuBG.png", "images/menuBGblue.png", "images/menuBGmagenta.png",
+            "images/menuDesat.png", "images/logoBumpin.png", "images/logoBumpin.xml",
+            "images/titleEnter.png", "images/titleEnter.xml", "images/gfDanceTitle.json",
+            "images/logo.png", "music/freakyMenu.ogg", "sounds/confirmMenu.ogg",
+            "sounds/cancelMenu.ogg", "sounds/cancellMenu.ogg", "sounds/scrollMenu.ogg",
+            "sounds/hover.ogg", "sounds/select.ogg"
+          }
+          for name in files:
+              if not name.startswith(prefix): continue
+              rel = name[len(prefix):]
+              if (rel in exact or rel.startswith("images/menu/main/") or
+                  rel.startswith("images/menu/title/") or
+                  rel.startswith("images/menubackgrounds/") or
+                  rel.startswith("images/icons/menu/")):
+                  selected.append((name, rel))
+          cards = []
+          for name, rel in selected:
+              target = os.path.join("_menu_assets", rel)
+              os.makedirs(os.path.dirname(target), exist_ok=True)
+              with open(target, "wb") as out: out.write(z.read(name))
+              if PurePosixPath(rel).suffix.lower() == ".png":
+                  try:
+                      im = Image.open(target).convert("RGBA")
+                      im.thumbnail((280, 170))
+                      cards.append((rel, im.copy()))
+                  except Exception: pass
+          cols, cell_w, cell_h = 3, 320, 220
+          rows = (len(cards) + cols - 1) // cols
+          sheet = Image.new("RGB", (cols*cell_w, max(1,rows)*cell_h), (24,24,24))
+          draw = ImageDraw.Draw(sheet)
+          for i, (name, im) in enumerate(cards):
+              x, y = (i%cols)*cell_w, (i//cols)*cell_h
+              tile = Image.new("RGBA", (cell_w, 180), (40,40,40,255))
+              tile.alpha_composite(im, ((cell_w-im.width)//2, (180-im.height)//2))
+              sheet.paste(tile.convert("RGB"), (x,y))
+              draw.text((x+8,y+184), name[:48], fill=(255,255,255))
+          sheet.save("_menu_assets/menu-assets-preview.jpg", quality=88)
+          with open("_menu_assets/menu-asset-list.txt","w",encoding="utf-8") as f:
+              f.write("\\n".join(rel for _,rel in sorted(selected)))
+          print("Exported", len(selected), "original menu-related files.")
+          print("\\n".join(rel for _,rel in sorted(selected)))
+          PY
+      - name: Upload original menu assets for inspection
+        uses: actions/upload-artifact@v4
+        with:
+          name: impostor-legacy-original-menu-assets
+          path: _menu_assets/
+          retention-days: 3
