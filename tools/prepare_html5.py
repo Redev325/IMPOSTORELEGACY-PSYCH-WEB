@@ -19,7 +19,7 @@ from pathlib import Path, PurePosixPath
 
 SHARED_DIRS = (
     "characters", "data", "images", "custom_events", "custom_notetypes",
-    "impostor", "stages", "weeks", "shaders", "scripts", "sounds",
+    "impostor", "stages", "weeks", "shaders", "scripts", "sounds", "music",
 )
 VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov", ".avi", ".mkv", ".m4v", ".ogv"}
 
