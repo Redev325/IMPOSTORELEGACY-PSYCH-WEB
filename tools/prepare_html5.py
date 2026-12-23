@@ -589,9 +589,10 @@ class DiscordClient
 \t\tvignette.scrollFactor.set();
 \t\tadd(vignette);
 
-\t\tvar tablet:FlxSprite = new FlxSprite(668, 94).loadGraphic(Paths.image('menu/main/tablet'));
+\t\tvar tablet:FlxSprite = new FlxSprite(0, 0).loadGraphic(Paths.image('menu/main/tablet'));
 \t\ttablet.setGraphicSize(Std.int(tablet.width * 0.91));
 \t\ttablet.updateHitbox();
+\t\ttablet.screenCenter();
 \t\ttablet.scrollFactor.set();
 \t\tadd(tablet);
 
@@ -600,8 +601,7 @@ class DiscordClient
 
 \t\tfor (i in 0...optionShit.length)
 \t\t{
-\t\t\tvar buttonY:Float = 132 + (i * 87);
-\t\t\tvar menuItem:FlxSprite = new FlxSprite(705, buttonY);
+\t\t\tvar menuItem:FlxSprite = new FlxSprite(0, 0);
 \t\t\tmenuItem.antialiasing = ClientPrefs.data.antialiasing;
 \t\t\tmenuItem.frames = Paths.getSparrowAtlas('menu/main/new buttons and stuff');
 \t\t\tmenuItem.animation.addByPrefix('idle', 'Big_buttonEVIL instance 10048', 24, false);
@@ -609,6 +609,8 @@ class DiscordClient
 \t\t\tmenuItem.animation.play('idle');
 \t\t\tmenuItem.setGraphicSize(Std.int(menuItem.width * 0.66));
 \t\t\tmenuItem.updateHitbox();
+\t\t\tmenuItem.x = tablet.x + 37;
+\t\t\tmenuItem.y = (FlxG.height - (menuItem.height + ((optionShit.length - 1) * 87))) * 0.5 + (i * 87);
 \t\t\tmenuItem.scrollFactor.set();
 \t\t\tmenuItems.add(menuItem);
 
@@ -669,6 +671,61 @@ class DiscordClient
             raise RuntimeError("Could not replace the stock MainMenuState selection handler.")
 
         main_menu_file.write_text(main_menu, encoding="utf-8")
+
+    # Restore the source project's original MotorFrog title sequence. The
+    # intro is beat-synced text and Legacy artwork, so it works without the
+    # desktop-only video backend.
+    title_state_file = engine / "source/states/TitleState.hx"
+    title_state = title_state_file.read_text(encoding="utf-8")
+    if "MOTORFROG_LEGACY_INTRO" not in title_state:
+        old_intro_art = "ngSpr = new FlxSprite(0, FlxG.height * 0.52).loadGraphic(Paths.image('newgrounds_logo'));"
+        new_intro_art = "ngSpr = new FlxSprite(0, FlxG.height * 0.52).loadGraphic(Paths.image('menu/title/funkin'));"
+        if title_state.count(old_intro_art) != 1:
+            raise RuntimeError("Could not find Psych TitleState's intro logo to replace with the original Legacy artwork.")
+        title_state = title_state.replace(old_intro_art, new_intro_art, 1)
+
+        beat_pattern = re.compile(r"\\t\\t\\tswitch \\(sickBeats\\)\\n\\t\\t\\t\\{.*?\\n\\t\\t\\t\\}", re.S)
+        beat_replacement = """\\t\\t\\t// MOTORFROG_LEGACY_INTRO: original beat-synced MotorFrog title sequence.
+\\t\\t\\tswitch (sickBeats)
+\\t\\t\\t{
+\\t\\t\\t\\tcase 1:
+\\t\\t\\t\\t\\tFlxG.sound.playMusic(Paths.music('freakyMenu'), 0);
+\\t\\t\\t\\t\\tFlxG.sound.music.fadeIn(4, 0, 0.7);
+\\t\\t\\t\\tcase 2:
+\\t\\t\\t\\t\\tcreateCoolText(['MOTORFROG']);
+\\t\\t\\t\\tcase 4:
+\\t\\t\\t\\t\\taddMoreText('presents');
+\\t\\t\\t\\tcase 5:
+\\t\\t\\t\\t\\tdeleteCoolText();
+\\t\\t\\t\\tcase 6:
+\\t\\t\\t\\t\\tcreateCoolText(['This is a mod to'], -40);
+\\t\\t\\t\\tcase 8:
+\\t\\t\\t\\t\\taddMoreText('This game right below lol', -40);
+\\t\\t\\t\\t\\tngSpr.visible = true;
+\\t\\t\\t\\tcase 9:
+\\t\\t\\t\\t\\tdeleteCoolText();
+\\t\\t\\t\\t\\tngSpr.visible = false;
+\\t\\t\\t\\tcase 10:
+\\t\\t\\t\\t\\tif (curWacky.length > 0 && curWacky[0] != null)
+\\t\\t\\t\\t\\t\\tcreateCoolText([curWacky[0]]);
+\\t\\t\\t\\tcase 12:
+\\t\\t\\t\\t\\tif (curWacky.length > 1 && curWacky[1] != null)
+\\t\\t\\t\\t\\t\\taddMoreText(curWacky[1]);
+\\t\\t\\t\\tcase 13:
+\\t\\t\\t\\t\\tdeleteCoolText();
+\\t\\t\\t\\tcase 14:
+\\t\\t\\t\\t\\taddMoreText('VS');
+\\t\\t\\t\\tcase 15:
+\\t\\t\\t\\t\\taddMoreText('IMPOSTOR');
+\\t\\t\\t\\tcase 16:
+\\t\\t\\t\\t\\taddMoreText('LEGACY');
+\\t\\t\\t\\tcase 17:
+\\t\\t\\t\\t\\tskipIntro();
+\\t\\t\\t}"""
+        title_state, beat_count = beat_pattern.subn(beat_replacement, title_state, count=1)
+        if beat_count != 1:
+            raise RuntimeError("Could not replace the Psych title beat sequence with the MotorFrog intro.")
+        title_state_file.write_text(title_state, encoding="utf-8")
 
 
 def prepare(engine: Path, mod: Path) -> dict:
