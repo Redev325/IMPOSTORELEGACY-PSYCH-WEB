@@ -47,7 +47,7 @@ jobs:
           # contain Haxelib's prebuilt host-side CFFI library. Supply the
           # matching official Lime 8.1.2 runtime binary for the build tools.
           haxelib install lime 8.1.2 --always
-          LIME_NDLL="$(find "$HOME/haxelib/lime" -type f -path '*/ndll/Linux64/lime.ndll' -print -quit)"
+          LIME_NDLL="$(find .haxelib/lime -type f -path '*/ndll/Linux64/lime.ndll' -print -quit)"
           test -n "$LIME_NDLL" && test -s "$LIME_NDLL"
           mkdir -p .haxelib/lime/git/ndll/Linux64
           cp "$LIME_NDLL" .haxelib/lime/git/ndll/Linux64/lime.ndll
