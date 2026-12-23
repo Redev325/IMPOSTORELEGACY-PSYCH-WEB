@@ -684,44 +684,44 @@ class DiscordClient
             raise RuntimeError("Could not find Psych TitleState's intro logo to replace with the original Legacy artwork.")
         title_state = title_state.replace(old_intro_art, new_intro_art, 1)
 
-        beat_pattern = re.compile(r"\\t\\t\\tswitch \\(sickBeats\\)\\n\\t\\t\\t\\{.*?\\n\\t\\t\\t\\}", re.S)
-        beat_replacement = """\\t\\t\\t// MOTORFROG_LEGACY_INTRO: original beat-synced MotorFrog title sequence.
-\\t\\t\\tswitch (sickBeats)
-\\t\\t\\t{
-\\t\\t\\t\\tcase 1:
-\\t\\t\\t\\t\\tFlxG.sound.playMusic(Paths.music('freakyMenu'), 0);
-\\t\\t\\t\\t\\tFlxG.sound.music.fadeIn(4, 0, 0.7);
-\\t\\t\\t\\tcase 2:
-\\t\\t\\t\\t\\tcreateCoolText(['MOTORFROG']);
-\\t\\t\\t\\tcase 4:
-\\t\\t\\t\\t\\taddMoreText('presents');
-\\t\\t\\t\\tcase 5:
-\\t\\t\\t\\t\\tdeleteCoolText();
-\\t\\t\\t\\tcase 6:
-\\t\\t\\t\\t\\tcreateCoolText(['This is a mod to'], -40);
-\\t\\t\\t\\tcase 8:
-\\t\\t\\t\\t\\taddMoreText('This game right below lol', -40);
-\\t\\t\\t\\t\\tngSpr.visible = true;
-\\t\\t\\t\\tcase 9:
-\\t\\t\\t\\t\\tdeleteCoolText();
-\\t\\t\\t\\t\\tngSpr.visible = false;
-\\t\\t\\t\\tcase 10:
-\\t\\t\\t\\t\\tif (curWacky.length > 0 && curWacky[0] != null)
-\\t\\t\\t\\t\\t\\tcreateCoolText([curWacky[0]]);
-\\t\\t\\t\\tcase 12:
-\\t\\t\\t\\t\\tif (curWacky.length > 1 && curWacky[1] != null)
-\\t\\t\\t\\t\\t\\taddMoreText(curWacky[1]);
-\\t\\t\\t\\tcase 13:
-\\t\\t\\t\\t\\tdeleteCoolText();
-\\t\\t\\t\\tcase 14:
-\\t\\t\\t\\t\\taddMoreText('VS');
-\\t\\t\\t\\tcase 15:
-\\t\\t\\t\\t\\taddMoreText('IMPOSTOR');
-\\t\\t\\t\\tcase 16:
-\\t\\t\\t\\t\\taddMoreText('LEGACY');
-\\t\\t\\t\\tcase 17:
-\\t\\t\\t\\t\\tskipIntro();
-\\t\\t\\t}"""
+        beat_pattern = re.compile(r"\t\t\tswitch \(sickBeats\)\n\t\t\t\{.*?\n\t\t\t\}", re.S)
+        beat_replacement = """\t\t\t// MOTORFROG_LEGACY_INTRO: original beat-synced MotorFrog title sequence.
+\t\t\tswitch (sickBeats)
+\t\t\t{
+\t\t\t\tcase 1:
+\t\t\t\t\tFlxG.sound.playMusic(Paths.music('freakyMenu'), 0);
+\t\t\t\t\tFlxG.sound.music.fadeIn(4, 0, 0.7);
+\t\t\t\tcase 2:
+\t\t\t\t\tcreateCoolText(['MOTORFROG']);
+\t\t\t\tcase 4:
+\t\t\t\t\taddMoreText('presents');
+\t\t\t\tcase 5:
+\t\t\t\t\tdeleteCoolText();
+\t\t\t\tcase 6:
+\t\t\t\t\tcreateCoolText(['This is a mod to'], -40);
+\t\t\t\tcase 8:
+\t\t\t\t\taddMoreText('This game right below lol', -40);
+\t\t\t\t\tngSpr.visible = true;
+\t\t\t\tcase 9:
+\t\t\t\t\tdeleteCoolText();
+\t\t\t\t\tngSpr.visible = false;
+\t\t\t\tcase 10:
+\t\t\t\t\tif (curWacky.length > 0 && curWacky[0] != null)
+\t\t\t\t\t\tcreateCoolText([curWacky[0]]);
+\t\t\t\tcase 12:
+\t\t\t\t\tif (curWacky.length > 1 && curWacky[1] != null)
+\t\t\t\t\t\taddMoreText(curWacky[1]);
+\t\t\t\tcase 13:
+\t\t\t\t\tdeleteCoolText();
+\t\t\t\tcase 14:
+\t\t\t\t\taddMoreText('VS');
+\t\t\t\tcase 15:
+\t\t\t\t\taddMoreText('IMPOSTOR');
+\t\t\t\tcase 16:
+\t\t\t\t\taddMoreText('LEGACY');
+\t\t\t\tcase 17:
+\t\t\t\t\tskipIntro();
+\t\t\t}"""
         title_state, beat_count = beat_pattern.subn(beat_replacement, title_state, count=1)
         if beat_count != 1:
             raise RuntimeError("Could not replace the Psych title beat sequence with the MotorFrog intro.")
