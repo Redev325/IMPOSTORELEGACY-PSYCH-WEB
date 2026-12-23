@@ -95,7 +95,7 @@ jobs:
             build-essential cmake \
             libgl1-mesa-dev libx11-dev libxext-dev libxrender-dev \
             libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
-            libudev-dev libasound2-dev \
+            libudev-dev libasound2-dev libpulse-dev \
             libwayland-bin libwayland-dev wayland-protocols libxkbcommon-dev
           command -v wayland-scanner
           wayland-scanner --version
