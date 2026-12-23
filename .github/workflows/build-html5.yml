@@ -108,6 +108,28 @@ jobs:
           cp "$RUNNER_TEMP/html5-build-report.json" _site/BUILD-REPORT.json
           touch _site/.nojekyll
 
+          # Verify the exact character definition that failed in the browser.
+          SOURCE_ASSET="PsychEngine/assets/shared/characters/tomongus.json"
+          OUTPUT_ASSET="_site/assets/shared/characters/tomongus.json"
+          if [ ! -s "$SOURCE_ASSET" ]; then
+            echo "Missing source character JSON: $SOURCE_ASSET" >&2
+            find PsychEngine/assets/shared/characters -maxdepth 1 -iname '*tomongus*' -print || true
+            exit 1
+          fi
+          if [ ! -s "$OUTPUT_ASSET" ]; then
+            echo "The compiled HTML5 output does not contain: $OUTPUT_ASSET" >&2
+            find "$WEB_DIR" -iname '*tomongus*' -print || true
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          for raw in ("PsychEngine/assets/shared/characters/tomongus.json", "_site/assets/shared/characters/tomongus.json"):
+              path = Path(raw)
+              json.loads(path.read_text(encoding="utf-8"))
+              print(f"Verified {path}: {path.stat().st_size} bytes")
+          PY
+
           # Install an early browser-side error panel before the engine scripts run.
           python3 - <<'PY'
           from pathlib import Path
@@ -219,3 +241,20 @@ jobs:
       - name: Deploy browser build to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Smoke test the published Tomongus character asset
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          set -euo pipefail
+          URL="${PAGE_URL%/}/assets/shared/characters/tomongus.json?il-smoke=${GITHUB_SHA}"
+          echo "Testing $URL"
+          STATUS="$(curl --silent --show-error --location --retry 3 --retry-delay 2 --retry-all-errors --max-time 40 -H 'Cache-Control: no-cache' -o "$RUNNER_TEMP/tomongus.json" -w '%{http_code}' "$URL")"
+          echo "HTTP status: $STATUS"
+          if [ "$STATUS" != "200" ]; then
+            echo "The deployed asset did not return HTTP 200." >&2
+            head -c 1000 "$RUNNER_TEMP/tomongus.json" || true
+            exit 1
+          fi
+          python3 -m json.tool "$RUNNER_TEMP/tomongus.json" >/dev/null
+          echo "Published Tomongus JSON is reachable and valid."
