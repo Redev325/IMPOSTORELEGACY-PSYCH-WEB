@@ -75,6 +75,17 @@ jobs:
           (cd "$HXCPP_PATH/tools/run" && haxe compile.hxml)
           (cd "$HXCPP_PATH/tools/hxcpp" && haxe compile.hxml)
 
+          # The Lime Git checkout does not populate its native-library
+          # submodules by default. Its Build.xml requires these sources;
+          # without HashLink's submodule, every CFFI translation unit fails
+          # on the missing project/lib/hashlink/src/hl.h header.
+          LIME_PATH="$(haxelib libpath lime)"
+          test -s "$LIME_PATH/.gitmodules"
+          git -C "$LIME_PATH" submodule sync --recursive
+          git -C "$LIME_PATH" submodule update --init --depth=1 --jobs 4
+          test -s "$LIME_PATH/project/lib/hashlink/src/hl.h"
+          echo "Initialized pinned Lime submodules; HashLink header is present."
+
           # The project pins Funkin Crew's custom Lime fork. Its CFFI API is
           # not binary-compatible with vanilla Lime's prebuilt lime.ndll.
           # Build the native host library from the exact pinned fork instead
