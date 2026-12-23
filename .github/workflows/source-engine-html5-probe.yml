@@ -86,6 +86,25 @@ jobs:
           test -s "$LIME_PATH/project/lib/hashlink/src/hl.h"
           echo "Initialized pinned Lime submodules; HashLink header is present."
 
+          # The Linux Lime library here is only the host runtime for running
+          # the Haxe tools that export the browser build. Browser audio uses
+          # WebAudio, so the Linux-only OpenAL host backend is unnecessary.
+          # Keep the pinned Lime source otherwise unchanged; excluding this
+          # backend also avoids desktop ALSA/PulseAudio/PipeWire/DBus headers.
+          python3 - "$LIME_PATH/project/Build.xml" <<'PY'
+          from pathlib import Path
+          import sys
+
+          path = Path(sys.argv[1])
+          text = path.read_text()
+          old = '<set name="LIME_OPENAL" value="1" if="windows || linux || mac || android || iphone || appletv" />'
+          new = '<set name="LIME_OPENAL" value="1" if="windows || mac || android || iphone || appletv" />'
+          if text.count(old) != 1:
+              raise SystemExit("Could not find the exact pinned Lime OpenAL platform rule")
+          path.write_text(text.replace(old, new))
+          print("Disabled only the Linux OpenAL host backend for this HTML5 tooling build.")
+          PY
+
           # The project pins Funkin Crew's custom Lime fork. Its CFFI API is
           # not binary-compatible with vanilla Lime's prebuilt lime.ndll.
           # Build the native host library from the exact pinned fork instead
@@ -95,7 +114,6 @@ jobs:
             build-essential cmake \
             libgl1-mesa-dev libx11-dev libxext-dev libxrender-dev \
             libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
-            libudev-dev libasound2-dev libpulse-dev libdbus-1-dev \
             libwayland-bin libwayland-dev wayland-protocols libxkbcommon-dev
           command -v wayland-scanner
           wayland-scanner --version
