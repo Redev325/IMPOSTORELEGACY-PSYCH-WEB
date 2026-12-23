@@ -1,0 +1,85 @@
+name: Inspect Impostor Legacy release archive
+
+on:
+  push:
+    branches: [inspect-release-assets]
+    paths:
+      - ".github/workflows/inspect-release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download published game archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --retry-delay 2 \
+            "https://github.com/Redev325/IMPOSTORELEGACY-PSYCH-WEB/releases/download/v0.0.1/Vs.Impostor.Legacy.Revamped.zip" \
+            --output package.zip
+          echo "Downloaded archive size:"
+          du -h package.zip
+
+      - name: Inspect archive without running its contents
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import collections
+          import pathlib
+          import zipfile
+
+          archive = pathlib.Path("package.zip")
+          report = pathlib.Path("release-contents.txt")
+          with zipfile.ZipFile(archive) as z:
+              entries = z.infolist()
+              counts = collections.Counter()
+              top = set()
+              candidates = []
+              total_uncompressed = 0
+              for item in entries:
+                  name = item.filename
+                  parts = pathlib.PurePosixPath(name).parts
+                  if parts:
+                      top.add(parts[0])
+                  suffix = pathlib.PurePosixPath(name).suffix.lower() or "[no extension]"
+                  counts[suffix] += 1
+                  total_uncompressed += item.file_size
+                  if suffix in {".hx", ".hxml", ".xml", ".lua", ".json", ".js", ".html", ".css", ".md", ".h", ".cpp", ".c", ".tscn", ".txt"}:
+                      candidates.append((name, item.file_size))
+              with report.open("w", encoding="utf-8") as f:
+                  f.write(f"Archive entries: {len(entries)}\\n")
+                  f.write(f"Uncompressed total: {total_uncompressed:,} bytes\\n")
+                  f.write("Top-level entries:\\n")
+                  for name in sorted(top):
+                      f.write(f"  {name}\\n")
+                  f.write("\\nFile counts by extension:\\n")
+                  for ext, count in counts.most_common():
+                      f.write(f"  {ext}: {count}\\n")
+                  f.write("\\nLikely source/config files (full list):\\n")
+                  for name, size in sorted(candidates):
+                      f.write(f"  {size:>12,}  {name}\\n")
+              print(f"Archive entries: {len(entries)}")
+              print(f"Uncompressed total: {total_uncompressed:,} bytes")
+              print("Top-level entries:")
+              for name in sorted(top):
+                  print(f"  {name}")
+              print("File counts by extension:")
+              for ext, count in counts.most_common(25):
+                  print(f"  {ext}: {count}")
+              print(f"Likely source/config files: {len(candidates)} (full list attached as artifact)")
+              for name, size in sorted(candidates)[:120]:
+                  print(f"  {size:>12,}  {name}")
+          PY
+
+      - name: Publish inspection report
+        uses: actions/upload-artifact@v4
+        with:
+          name: impostor-legacy-release-inspection
+          path: release-contents.txt
+          if-no-files-found: error
+          retention-days: 14
