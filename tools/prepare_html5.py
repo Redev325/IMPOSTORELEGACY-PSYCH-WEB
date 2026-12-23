@@ -75,6 +75,27 @@ def patch_browser_engine(engine: Path) -> None:
     if discord_count != 1:
         raise RuntimeError("Could not find the upstream DISCORD_ALLOWED define.")
 
+    # Keep the HTML5 song library out of the initial page preload. LoadingState
+    # will fetch only the selected song's instrumental/vocals when gameplay starts.
+    if '<define name="NO_PRELOAD_ALL" if="html5" />' not in project:
+        project, define_count = re.subn(
+            r'(<define name="DISCORD_ALLOWED" if="desktop"\s*/>)',
+            r'\1\n\t<define name="NO_PRELOAD_ALL" if="html5" />',
+            project,
+            count=1,
+        )
+        if define_count != 1:
+            raise RuntimeError("Could not add the HTML5 NO_PRELOAD_ALL define.")
+
+    project, songs_preload_count = re.subn(
+        r'<library name="songs"\s+preload="true"\s*/>',
+        '<library name="songs" preload="false" />',
+        project,
+        count=1,
+    )
+    if songs_preload_count != 1 and '<library name="songs" preload="false" />' not in project:
+        raise RuntimeError("Could not disable automatic preload of the songs library.")
+
     # Embed OGG audio in Lime's HTML5 asset libraries. The game distribution
     # ships OGG rather than browser-specific MP3 files.
     project, shared_count = re.subn(
@@ -92,6 +113,64 @@ def patch_browser_engine(engine: Path) -> None:
     if shared_count != 1 or songs_count != 1:
         raise RuntimeError("Could not enable OGG files in the shared and songs HTML5 libraries.")
     project_file.write_text(project, encoding="utf-8")
+
+    # Psych Engine already has an HTML5 loading state that fetches only the
+    # selected song. Its getNextState() gate was commented out upstream; enable
+    # it only for this browser build so the preload=false songs library is safe.
+    loading_file = engine / "source/states/LoadingState.hx"
+    loading_source = loading_file.read_text(encoding="utf-8")
+    disabled_gate = """\t\t/*#if NO_PRELOAD_ALL
+\t\tvar loaded:Bool = false;
+\t\tif (PlayState.SONG != null) {
+\t\t\tloaded = isSoundLoaded(getSongPath()) && (!PlayState.SONG.needsVoices || isSoundLoaded(getVocalPath())) && isLibraryLoaded('week_assets');
+\t\t}
+\t\t
+\t\tif (!loaded)
+\t\t\treturn new LoadingState(target, stopMusic, directory);
+\t\t#end*/"""
+    enabled_gate = """\t\t#if NO_PRELOAD_ALL
+\t\tvar loaded:Bool = false;
+\t\tif (PlayState.SONG != null) {
+\t\t\tloaded = isSoundLoaded(getSongPath()) && (!PlayState.SONG.needsVoices || isSoundLoaded(getVocalPath())) && isLibraryLoaded('week_assets');
+\t\t}
+\t\t
+\t\tif (!loaded)
+\t\t\treturn new LoadingState(target, stopMusic, directory);
+\t\t#end"""
+    if disabled_gate in loading_source:
+        loading_source = loading_source.replace(disabled_gate, enabled_gate, 1)
+    elif enabled_gate not in loading_source:
+        raise RuntimeError("Could not enable LoadingState's existing HTML5 song preload gate.")
+
+    disabled_helpers = """\t/*#if NO_PRELOAD_ALL
+\tstatic function isSoundLoaded(path:String):Bool
+\t{
+\t\ttrace(path);
+\t\treturn Assets.cache.hasSound(path);
+\t}
+\t
+\tstatic function isLibraryLoaded(library:String):Bool
+\t{
+\t\treturn Assets.getLibrary(library) != null;
+\t}
+\t#end*/"""
+    enabled_helpers = """\t#if NO_PRELOAD_ALL
+\tstatic function isSoundLoaded(path:String):Bool
+\t{
+\t\ttrace(path);
+\t\treturn Assets.cache.hasSound(path);
+\t}
+\t
+\tstatic function isLibraryLoaded(library:String):Bool
+\t{
+\t\treturn Assets.getLibrary(library) != null;
+\t}
+\t#end"""
+    if disabled_helpers in loading_source:
+        loading_source = loading_source.replace(disabled_helpers, enabled_helpers, 1)
+    elif enabled_helpers not in loading_source:
+        raise RuntimeError("Could not enable LoadingState's existing HTML5 preload helpers.")
+    loading_file.write_text(loading_source, encoding="utf-8")
 
     discord_file = engine / "source/backend/Discord.hx"
     original = discord_file.read_text(encoding="utf-8")
