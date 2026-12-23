@@ -3,7 +3,7 @@ name: Probe creator engine HTML5 build
 
 on:
   push:
-    branches: [source-engine-html5-probe]
+    branches: [source-engine-html5-probe, main]
     paths:
       - ".github/workflows/source-engine-html5-probe.yml"
   workflow_dispatch:
@@ -54,7 +54,7 @@ jobs:
           profiles = json.loads(path.read_text())
           for profile in profiles:
               profile["pkgs"] = [pkg for pkg in profile["pkgs"] if pkg["name"] != "hxcpp"]
-          path.write_text(json.dumps(profiles, indent=4) + "\\n")
+          path.write_text(json.dumps(profiles, indent=4) + "\n")
           PY
           haxelib run hxpkg install
 
