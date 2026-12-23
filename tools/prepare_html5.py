@@ -349,6 +349,158 @@ class DiscordClient
         path.write_text(text, encoding="utf-8")
 
 
+    # Replace the stock Psych main-menu buttons with the mod's original
+    # Legacy menu panel, button atlas, labels, and menu icon artwork. Navigation
+    # still switches into the corresponding Psych Engine gameplay states.
+    main_menu_file = engine / "source/states/MainMenuState.hx"
+    main_menu = main_menu_file.read_text(encoding="utf-8")
+    if "IMPOSTOR_LEGACY_MOD_MENU" not in main_menu:
+        option_block = re.compile(r"\tvar optionShit:Array<String> = \[.*?\n\t\];", re.S)
+        option_replacement = """\t// IMPOSTOR_LEGACY_MOD_MENU
+\tvar optionShit:Array<String> = [
+\t\t'story_mode',
+\t\t'freeplay',
+\t\t#if ACHIEVEMENTS_ALLOWED 'awards', #end
+\t\t'credits',
+\t\t'options'
+\t];
+\tvar menuIconNames:Array<String> = [
+\t\t'legacy',
+\t\t'freeplay',
+\t\t#if ACHIEVEMENTS_ALLOWED 'awards', #end
+\t\t'credits',
+\t\t'options'
+\t];
+\tvar menuLabelNames:Array<String> = [
+\t\t'LEGACY',
+\t\t'FREEPLAY',
+\t\t#if ACHIEVEMENTS_ALLOWED 'AWARDS', #end
+\t\t'CREDITS',
+\t\t'OPTIONS'
+\t];
+\tvar menuLabelObjects:Array<FlxText> = [];"""
+        main_menu, option_count = option_block.subn(option_replacement, main_menu, count=1)
+        if option_count != 1:
+            raise RuntimeError("Could not replace the stock MainMenuState option list.")
+
+        main_menu = main_menu.replace(
+            "import options.OptionsState;",
+            "import options.OptionsState;\nimport flixel.text.FlxText;\nimport flixel.util.FlxColor;",
+            1,
+        )
+        main_menu = main_menu.replace("\tvar magenta:FlxSprite;\n\tvar camFollow:FlxObject;\n", "", 1)
+
+        create_pattern = re.compile(
+            r"\t\tvar yScroll:Float = .*?\n\t\tchangeItem\(\);",
+            re.S,
+        )
+        create_replacement = """\t\t// Original Impostor Legacy background and menu artwork.
+\t\tvar bg:FlxSprite = new FlxSprite().loadGraphic(Paths.image('menuBG'));
+\t\tbg.setGraphicSize(FlxG.width, FlxG.height);
+\t\tbg.updateHitbox();
+\t\tbg.screenCenter();
+\t\tbg.scrollFactor.set();
+\t\tadd(bg);
+
+\t\tvar shade:FlxSprite = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, FlxColor.BLACK);
+\t\tshade.alpha = 0.18;
+\t\tshade.scrollFactor.set();
+\t\tadd(shade);
+
+\t\tvar logo:FlxSprite = new FlxSprite(28, 22).loadGraphic(Paths.image('menu/main/logoStatic'));
+\t\tlogo.setGraphicSize(Std.int(logo.width * 0.34));
+\t\tlogo.updateHitbox();
+\t\tlogo.scrollFactor.set();
+\t\tadd(logo);
+
+\t\tvar vignette:FlxSprite = new FlxSprite().loadGraphic(Paths.image('menu/main/vignette'));
+\t\tvignette.setGraphicSize(FlxG.width, FlxG.height);
+\t\tvignette.updateHitbox();
+\t\tvignette.scrollFactor.set();
+\t\tadd(vignette);
+
+\t\tvar tablet:FlxSprite = new FlxSprite(668, 94).loadGraphic(Paths.image('menu/main/tablet'));
+\t\ttablet.setGraphicSize(Std.int(tablet.width * 0.91));
+\t\ttablet.updateHitbox();
+\t\ttablet.scrollFactor.set();
+\t\tadd(tablet);
+
+\t\tmenuItems = new FlxTypedGroup<FlxSprite>();
+\t\tadd(menuItems);
+
+\t\tfor (i in 0...optionShit.length)
+\t\t{
+\t\t\tvar buttonY:Float = 132 + (i * 87);
+\t\t\tvar menuItem:FlxSprite = new FlxSprite(705, buttonY);
+\t\t\tmenuItem.antialiasing = ClientPrefs.data.antialiasing;
+\t\t\tmenuItem.frames = Paths.getSparrowAtlas('menu/main/new buttons and stuff');
+\t\t\tmenuItem.animation.addByPrefix('idle', 'Big_buttonEVIL instance 10048', 24, false);
+\t\t\tmenuItem.animation.addByPrefix('selected', 'Big_buttonEVIL_confirm instance 10048', 24, false);
+\t\t\tmenuItem.animation.play('idle');
+\t\t\tmenuItem.setGraphicSize(Std.int(menuItem.width * 0.66));
+\t\t\tmenuItem.updateHitbox();
+\t\t\tmenuItem.scrollFactor.set();
+\t\t\tmenuItems.add(menuItem);
+
+\t\t\tvar icon:FlxSprite = new FlxSprite(menuItem.x + 18, menuItem.y + 23);
+\t\t\ticon.loadGraphic(Paths.image('icons/menu/icon_' + menuIconNames[i]));
+\t\t\ticon.setGraphicSize(Std.int(icon.width * 0.25));
+\t\t\ticon.updateHitbox();
+\t\t\ticon.scrollFactor.set();
+\t\t\tadd(icon);
+
+\t\t\tvar label:FlxText = new FlxText(menuItem.x + 108, menuItem.y + 28, 250, menuLabelNames[i], 26);
+\t\t\tlabel.setFormat('VCR OSD Mono', 26, FlxColor.WHITE, LEFT);
+\t\t\tlabel.scrollFactor.set();
+\t\t\tadd(label);
+\t\t\tmenuLabelObjects.push(label);
+\t\t}
+
+\t\tvar instructions:FlxSprite = new FlxSprite(35, FlxG.height - 62).loadGraphic(Paths.image('menu/main/inst'));
+\t\tinstructions.setGraphicSize(Std.int(instructions.width * 0.62));
+\t\tinstructions.updateHitbox();
+\t\tinstructions.scrollFactor.set();
+\t\tadd(instructions);
+
+\t\tchangeItem();"""
+        main_menu, create_count = create_pattern.subn(create_replacement, main_menu, count=1)
+        if create_count != 1:
+            raise RuntimeError("Could not replace the stock MainMenuState visual layout.")
+
+        # The mod menu is screen-fixed; it does not use the stock camera-scroll list.
+        main_menu = main_menu.replace("\n\t\tFlxG.camera.follow(camFollow, null, 9);", "", 1)
+        main_menu = main_menu.replace(
+            """\t\t\t\t\tif (ClientPrefs.data.flashing)
+\t\t\t\t\t\tFlxFlicker.flicker(magenta, 1.1, 0.15, false);
+
+""",
+            "",
+            1,
+        )
+
+        change_pattern = re.compile(r"\tfunction changeItem\(huh:Int = 0\)\n\t\{.*?\n\t\}", re.S)
+        change_replacement = """\tfunction changeItem(huh:Int = 0)
+\t{
+\t\tFlxG.sound.play(Paths.sound('scrollMenu'));
+\t\tmenuItems.members[curSelected].animation.play('idle');
+\t\tcurSelected += huh;
+
+\t\tif (curSelected >= menuItems.length)
+\t\t\tcurSelected = 0;
+\t\tif (curSelected < 0)
+\t\t\tcurSelected = menuItems.length - 1;
+
+\t\tmenuItems.members[curSelected].animation.play('selected');
+\t\tfor (i in 0...menuLabelObjects.length)
+\t\t\tmenuLabelObjects[i].color = (i == curSelected) ? FlxColor.YELLOW : FlxColor.WHITE;
+\t}"""
+        main_menu, change_count = change_pattern.subn(change_replacement, main_menu, count=1)
+        if change_count != 1:
+            raise RuntimeError("Could not replace the stock MainMenuState selection handler.")
+
+        main_menu_file.write_text(main_menu, encoding="utf-8")
+
+
 def prepare(engine: Path, mod: Path) -> dict:
     assets = engine / "assets"
     shared = assets / "shared"
