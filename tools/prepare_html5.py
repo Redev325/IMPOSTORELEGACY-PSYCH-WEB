@@ -268,6 +268,148 @@ class DiscordClient
         )
         paths_file.write_text(paths_source, encoding="utf-8")
 
+    # Lime 8.1.2 otherwise starts every default-library preload request at once.
+    # This mod has thousands of shared assets, so cap concurrent downloads and
+    # retry transient browser/CDN image failures before aborting the whole game.
+    lime_output = subprocess.run(
+        ["haxelib", "path", "lime"], check=True, text=True, capture_output=True
+    ).stdout
+    lime_root = None
+    for raw in lime_output.splitlines():
+        value = raw.strip()
+        if value.startswith("-cp "):
+            value = value[4:].strip()
+        if value and not value.startswith("-") and Path(value).is_dir():
+            lime_root = Path(value)
+            break
+    if lime_root is None:
+        raise RuntimeError("Could not resolve Lime Haxelib path.")
+    asset_library_file = lime_root / "src/lime/utils/AssetLibrary.hx"
+    asset_library_source = asset_library_file.read_text(encoding="utf-8")
+    preload_marker = "// HTML5 bounded/retrying preloader"
+    if preload_marker not in asset_library_source:
+        preload_pattern = re.compile(
+            r"\t\t\tfor \(id in preload\.keys\(\)\)\n.*?\n\t\t\t__assetLoaded\(null\);",
+            re.S,
+        )
+        preload_replacement = """			// HTML5 bounded/retrying preloader
+			// Avoid launching thousands of HTTP/Image requests simultaneously.
+			var preloadQueue:Array<String> = [];
+			for (id in preload.keys())
+			{
+				if (!preload.get(id)) continue;
+				assetsTotal++;
+				preloadQueue.push(id);
+			}
+
+			var nextAsset:Int = 0;
+			var activeLoads:Int = 0;
+			var maxConcurrentLoads:Int = 8;
+			var maxLoadRetries:Int = 2;
+			var preloadFailed:Bool = false;
+			var startQueuedLoads:Void->Void = null;
+			var loadQueuedAsset:String->Int->Void = null;
+
+			loadQueuedAsset = function(id:String, attempt:Int):Void
+			{
+				if (preloadFailed) return;
+
+				var future:Dynamic = null;
+				var completeHandler:Dynamic->Void = null;
+				var errorHandler:Dynamic->Void = null;
+				var recoverLoadError:Bool = false;
+
+				switch (types.get(id))
+				{
+					case BINARY:
+						future = loadBytes(id);
+						completeHandler = function(data) loadBytes_onComplete(id, data);
+						errorHandler = function(error) load_onError(id, error);
+
+					case FONT:
+						future = loadFont(id);
+						completeHandler = function(data) loadFont_onComplete(id, data);
+						errorHandler = function(error) load_onError(id, error);
+
+					case IMAGE:
+						if (attempt == 0)
+						{
+							future = loadImage(id);
+						}
+						else
+						{
+							var retryPath = getPath(id);
+							var separator = retryPath.indexOf("?") >= 0 ? "&" : "?";
+							future = Image.loadFromFile(retryPath + separator + "il-retry=" + attempt);
+						}
+						completeHandler = function(data) loadImage_onComplete(id, data);
+						errorHandler = function(error) load_onError(id, error);
+
+					case MUSIC, SOUND:
+						future = loadAudioBuffer(id);
+						completeHandler = function(data) loadAudioBuffer_onComplete(id, data);
+						errorHandler = function(error) loadAudioBuffer_onError(id, error);
+						recoverLoadError = true;
+
+					case TEXT:
+						future = loadText(id);
+						completeHandler = function(data) loadText_onComplete(id, data);
+						errorHandler = function(error) load_onError(id, error);
+
+					default:
+						activeLoads--;
+						return;
+				}
+
+				future.onProgress(load_onProgress.bind(id));
+				future.onComplete(function(data)
+				{
+					completeHandler(data);
+					activeLoads--;
+					startQueuedLoads();
+				});
+				future.onError(function(error)
+				{
+					if (attempt < maxLoadRetries)
+					{
+						Log.warn("Retrying preload asset " + id + " after a load failure (attempt " + (attempt + 1) + "): " + Std.string(error));
+						haxe.Timer.delay(function()
+						{
+							loadQueuedAsset(id, attempt + 1);
+						}, 400 * (attempt + 1));
+					}
+					else if (recoverLoadError)
+					{
+						errorHandler(error);
+						activeLoads--;
+						startQueuedLoads();
+					}
+					else
+					{
+						preloadFailed = true;
+						activeLoads--;
+						errorHandler(error);
+					}
+				});
+			};
+
+			startQueuedLoads = function():Void
+			{
+				while (!preloadFailed && activeLoads < maxConcurrentLoads && nextAsset < preloadQueue.length)
+				{
+					var id = preloadQueue[nextAsset++];
+					activeLoads++;
+					loadQueuedAsset(id, 0);
+				}
+			};
+
+			__assetLoaded(null);
+			startQueuedLoads();"""
+        asset_library_source, replaced = preload_pattern.subn(preload_replacement, asset_library_source, count=1)
+        if replaced != 1:
+            raise RuntimeError("Could not patch Lime's unique AssetLibrary preload loop.")
+        asset_library_file.write_text(asset_library_source, encoding="utf-8")
+
     # Patch the FlxAnimate Haxelib source selected in this workflow.
     import subprocess
     haxelib_output = subprocess.run(
